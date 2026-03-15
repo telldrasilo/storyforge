@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import ZAI from 'z-ai-web-dev-sdk';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { generateWithOpenAI } from '@/lib/openai';
+
+// Глобальный кэш для SDK instance
+let zaiInstance: ZAI | null = null;
 
 // Описание жанров для промптов
 const GENRE_DESCRIPTIONS: Record<string, string> = {
@@ -330,7 +337,7 @@ const AGENT_PROMPTS: Record<string, string> = {
 - Хранишь историю между сессиями`,
 };
 
-// Функция для поиска информации о сеттинге
+// Функция для поиска информации о сеттинге (только для z.ai SDK)
 async function searchSettingInfo(genre: string, settingName: string): Promise<string> {
   try {
     const zai = await ZAI.create();
@@ -341,7 +348,7 @@ async function searchSettingInfo(genre: string, settingName: string): Promise<st
     );
 
     if (!isKnown) {
-      return ''; // Неизвестный сеттинг, не ищем
+      return '';
     }
 
     const searchResults = await zai.functions.invoke('web_search', {
@@ -610,9 +617,25 @@ export async function POST(request: NextRequest) {
     const gameTheme = inputData?.gameTheme || 'Приключения';
     const selectedAgents = inputData?.selectedAgents || [];
 
-    // Web-search для известных сеттингов
+    // Проверяем сессию пользователя
+    const session = await getServerSession(authOptions);
+    
+    // Пытаемся получить API ключ пользователя
+    let userApiKey: string | null = null;
+    if (session?.user?.id) {
+      const userSettings = await db.userSettings.findUnique({
+        where: { userId: session.user.id },
+      });
+      userApiKey = userSettings?.openaiApiKey || null;
+    }
+
+    // Определяем источник генерации
+    const useOpenAI = !!userApiKey;
+    const useDemoMode = !session?.user;
+
+    // Web-search только для z.ai SDK
     let searchedInfo = '';
-    if (enableWebSearch && settingWishes) {
+    if (!useOpenAI && enableWebSearch && settingWishes) {
       searchedInfo = await searchSettingInfo(genre, settingWishes);
     }
 
@@ -639,39 +662,71 @@ export async function POST(request: NextRequest) {
         agentId,
         minLength: minChars,
         maxLength: maxChars,
-        searchedInfo: searchedInfo || null
+        searchedInfo: searchedInfo || null,
+        mode: useOpenAI ? 'openai' : (useDemoMode ? 'demo' : 'zai')
       });
     }
 
-    // Инициализируем z.ai SDK
-    const zai = await ZAI.create();
+    let content: string;
 
-    // Генерируем контент
-    const completion = await zai.chat.completions.create({
-      messages: [
-        {
-          role: 'system',
-          content: `Ты эксперт по созданию ролевых игр и миров. Пиши на русском языке.
+    if (useOpenAI) {
+      // Используем OpenAI с ключом пользователя
+      console.log('🚀 Using OpenAI with user API key');
+      
+      const systemPrompt = `Ты эксперт по созданию ролевых игр и миров. Пиши на русском языке.
+Строго соблюдай лимит символов - текст должен быть от ${minChars || Math.floor((maxChars || 2000) * 0.95)} до ${maxChars} символов.
+Форматируй текст с использованием Markdown.
+Адаптируй контент под указанный жанр.
+Будь конкретен и практичен.
+${forceMinLength ? `КРИТИЧЕСКИ ВАЖНО: Напиши развёрнутый ответ, не менее ${minChars} символов!` : ''}`;
+
+      const result = await generateWithOpenAI(userApiKey, {
+        systemPrompt,
+        userPrompt: fullPrompt,
+        maxTokens: Math.min(Math.ceil((maxChars || 2000) * 1.5), 8000),
+        temperature: 0.7,
+      });
+
+      if (result.error) {
+        return NextResponse.json(
+          { error: 'Ошибка генерации', details: result.error },
+          { status: 500 }
+        );
+      }
+
+      content = result.content;
+    } else {
+      // Используем z.ai SDK (для демо-режима или платформы z.ai)
+      console.log('🚀 Using z.ai SDK');
+      
+      const zai = await ZAI.create();
+
+      const completion = await zai.chat.completions.create({
+        messages: [
+          {
+            role: 'system',
+            content: `Ты эксперт по созданию ролевых игр и миров. Пиши на русском языке.
 Строго соблюдай лимит символов - текст должен быть от ${minChars || Math.floor((maxChars || 2000) * 0.95)} до ${maxChars} символов.
 Форматируй текст с использованием Markdown.
 Адаптируй контент под указанный жанр.
 Будь конкретен и практичен.
 ${forceMinLength ? `КРИТИЧЕСКИ ВАЖНО: Напиши развёрнутый ответ, не менее ${minChars} символов!` : ''}`
-        },
-        {
-          role: 'user',
-          content: fullPrompt
-        }
-      ],
-      temperature: 0.7,
-      max_tokens: Math.min(Math.ceil(maxChars * 1.5), 8000),
-    });
+          },
+          {
+            role: 'user',
+            content: fullPrompt
+          }
+        ],
+        temperature: 0.7,
+        max_tokens: Math.min(Math.ceil((maxChars || 2000) * 1.5), 8000),
+      });
 
-    let content = completion.choices[0]?.message?.content || '';
+      content = completion.choices[0]?.message?.content || '';
+    }
 
     // Обрезаем если превышен лимит
-    if (content.length > maxChars) {
-      content = content.substring(0, maxChars - 3) + '...';
+    if (content.length > (maxChars || 2000)) {
+      content = content.substring(0, (maxChars || 2000) - 3) + '...';
     }
 
     return NextResponse.json({ 
@@ -680,7 +735,8 @@ ${forceMinLength ? `КРИТИЧЕСКИ ВАЖНО: Напиши развёрн
       minLength: minChars,
       maxLength: maxChars,
       fullPrompt,
-      searchedInfo: searchedInfo || null
+      searchedInfo: searchedInfo || null,
+      mode: useOpenAI ? 'openai' : (useDemoMode ? 'demo' : 'zai')
     });
 
   } catch (error) {

@@ -1,5 +1,6 @@
 'use client';
 
+import { useSession, signIn, signOut } from 'next-auth/react';
 import { useAppStore, ALL_AGENTS, GENRES, AgentType, GeneratedBlock } from '@/store/app-store';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -10,10 +11,35 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { GeneratedBlockCard } from '@/components/storyforge/GeneratedBlockCard';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Sparkles, AlertCircle, Copy, Check, RefreshCw, Download, BookOpen } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { 
+  Sparkles, 
+  AlertCircle, 
+  Copy, 
+  Check, 
+  RefreshCw, 
+  Download, 
+  BookOpen, 
+  LogIn, 
+  LogOut, 
+  Settings,
+  User,
+  Key,
+  Loader2
+} from 'lucide-react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
+import Link from 'next/link';
+
+// Хук для проверки клиентского рендеринга
+function useIsClient() {
+  return useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+}
 
 export default function Home() {
+  const { data: session, status } = useSession();
   const {
     inputData,
     blocks,
@@ -31,12 +57,26 @@ export default function Home() {
   const [promptDialogBlock, setPromptDialogBlock] = useState<string | null>(null);
   const [fullPrompt, setFullPrompt] = useState<string>('');
   const [isLoadingPrompt, setIsLoadingPrompt] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [hasApiKey, setHasApiKey] = useState<boolean | null>(null);
+  const isClient = useIsClient();
 
-  // Fix hydration error
+  // Check if user has API key
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    async function checkApiKey() {
+      if (session?.user?.id) {
+        try {
+          const response = await fetch('/api/settings');
+          if (response.ok) {
+            const data = await response.json();
+            setHasApiKey(data.hasApiKey);
+          }
+        } catch (error) {
+          console.error('Error checking API key:', error);
+        }
+      }
+    }
+    checkApiKey();
+  }, [session]);
 
   const selectedAgentsCount = inputData.selectedAgents.length;
   const maxAgents = 4;
@@ -123,9 +163,17 @@ export default function Home() {
     setIsLoadingPrompt(false);
   };
 
+  const handleLogin = () => {
+    signIn('google');
+  };
+
+  const handleLogout = () => {
+    signOut();
+  };
+
   const currentPromptBlock = blocks.find(b => b.id === promptDialogBlock);
 
-  if (!mounted) {
+  if (!isClient) {
     return null; // Предотвращаем hydration mismatch
   }
 
@@ -145,30 +193,110 @@ export default function Home() {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              {/* Export Buttons */}
               <Button
                 variant="outline"
                 size="sm"
                 onClick={handleCopyAll}
                 disabled={!blocks.some(b => b.content)}
-                className="border-slate-600 text-slate-300 hover:bg-slate-700"
+                className="border-slate-600 text-slate-300 hover:bg-slate-700 hidden sm:flex"
               >
                 {copied ? <Check className="w-4 h-4 mr-2 text-emerald-400" /> : <Copy className="w-4 h-4 mr-2" />}
-                Копировать всё
+                Копировать
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={handleDownloadAll}
                 disabled={!blocks.some(b => b.content)}
-                className="border-slate-600 text-slate-300 hover:bg-slate-700"
+                className="border-slate-600 text-slate-300 hover:bg-slate-700 hidden sm:flex"
               >
                 <Download className="w-4 h-4 mr-2" />
                 Скачать
               </Button>
+              
+              {/* Auth Buttons */}
+              {status === 'loading' ? (
+                <Button variant="ghost" size="sm" disabled className="text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                </Button>
+              ) : session ? (
+                <div className="flex items-center gap-2">
+                  {/* API Key Status */}
+                  {hasApiKey === false && (
+                    <Link href="/settings">
+                      <Button 
+                        variant="outline" 
+                        size="sm"
+                        className="border-amber-600/50 text-amber-400 hover:bg-amber-900/20"
+                      >
+                        <Key className="w-4 h-4 mr-2" />
+                        Добавить ключ
+                      </Button>
+                    </Link>
+                  )}
+                  
+                  {/* Settings */}
+                  <Link href="/settings">
+                    <Button variant="ghost" size="sm" className="text-slate-400 hover:text-slate-200">
+                      <Settings className="w-4 h-4" />
+                    </Button>
+                  </Link>
+                  
+                  {/* User Avatar */}
+                  <div className="flex items-center gap-2">
+                    {session.user?.image ? (
+                      <img 
+                        src={session.user.image} 
+                        alt={session.user.name || ''} 
+                        className="w-8 h-8 rounded-full border border-slate-700"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center">
+                        <User className="w-4 h-4 text-slate-400" />
+                      </div>
+                    )}
+                    <span className="hidden md:block text-sm text-slate-300 max-w-[120px] truncate">
+                      {session.user?.name}
+                    </span>
+                  </div>
+                  
+                  {/* Logout */}
+                  <Button 
+                    variant="ghost" 
+                    size="sm" 
+                    onClick={handleLogout}
+                    className="text-slate-400 hover:text-slate-200"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </Button>
+                </div>
+              ) : (
+                <Button 
+                  onClick={handleLogin}
+                  className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white"
+                >
+                  <LogIn className="w-4 h-4 mr-2" />
+                  Войти через Google
+                </Button>
+              )}
             </div>
           </div>
         </div>
       </header>
+
+      {/* API Key Warning */}
+      {session && hasApiKey === false && (
+        <div className="bg-amber-900/30 border-b border-amber-700/50 px-4 py-2">
+          <div className="container mx-auto flex items-center justify-center gap-2 text-sm text-amber-300">
+            <Key className="w-4 h-4" />
+            <span>Добавьте OpenAI API ключ в настройках для генерации без ограничений</span>
+            <Link href="/settings" className="underline hover:no-underline">
+              Настройки
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="container mx-auto px-4 py-8">
