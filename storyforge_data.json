@@ -1,0 +1,193 @@
+{
+  "settings": {
+    "master_options": [
+      {
+        "id": "slow_plot",
+        "name": "Медленный сюжет",
+        "enabled": true
+      },
+      {
+        "id": "illustrations",
+        "name": "Дополнительные иллюстрации через pollinations.ai",
+        "enabled": true
+      },
+      {
+        "id": "nc21",
+        "name": "Рейтинг NC-21+",
+        "enabled": true
+      },
+      {
+        "id": "no_player_decisions",
+        "name": "Мастер не решает за игрока (экспериментально)",
+        "enabled": false
+      },
+      {
+        "id": "hints",
+        "name": "Мастер будет подсказывать, что делать дальше",
+        "enabled": true
+      },
+      {
+        "id": "thoughts",
+        "name": "Размышления персонажа",
+        "enabled": true
+      }
+    ],
+    "agents": [
+      {
+        "id": "archivist",
+        "name": "Архивариус",
+        "enabled": false
+      },
+      {
+        "id": "qi_nexus",
+        "name": "Нексус Ци",
+        "enabled": true
+      },
+      {
+        "id": "trial_architect",
+        "name": "Архитектор Испытаний",
+        "enabled": true
+      },
+      {
+        "id": "cliche_professor",
+        "name": "Профессор Клишелогии",
+        "enabled": true
+      },
+      {
+        "id": "progressor",
+        "name": "Прогрессор",
+        "enabled": true
+      },
+      {
+        "id": "ether_nexus",
+        "name": "Нексус Этера",
+        "enabled": true
+      },
+      {
+        "id": "magic_bag",
+        "name": "Магическая сумка",
+        "enabled": true
+      }
+    ],
+    "journal_tracking": [
+      {
+        "id": "meta",
+        "name": "META",
+        "description": "Правки и комментарии через @...@"
+      },
+      {
+        "id": "status",
+        "name": "Статус и ранг",
+        "description": "Фракции и связи"
+      },
+      {
+        "id": "enlightenment",
+        "name": "Просветление",
+        "description": "Главная техника культивации"
+      },
+      {
+        "id": "techniques",
+        "name": "Техники и перки",
+        "description": "По группам: атака, защита, поддержка, утилити"
+      },
+      {
+        "id": "progress",
+        "name": "Прогресс культивации",
+        "description": ""
+      },
+      {
+        "id": "quests",
+        "name": "Квесты",
+        "description": "Тип, этапы"
+      },
+      {
+        "id": "artifacts",
+        "name": "Артефакты",
+        "description": "Эффект, описание"
+      },
+      {
+        "id": "health",
+        "name": "Состояние здоровья",
+        "description": ""
+      },
+      {
+        "id": "inventory",
+        "name": "Инвентарь",
+        "description": "Финансы, ресурсы"
+      },
+      {
+        "id": "npc",
+        "name": "NPC",
+        "description": "Внешний вид, отношения, инфо"
+      }
+    ]
+  },
+  "starts": [
+    {
+      "id": 1,
+      "name": "Травник"
+    },
+    {
+      "id": 2,
+      "name": "Поступление на обучение"
+    },
+    {
+      "id": 3,
+      "name": "Алхимик"
+    },
+    {
+      "id": 4,
+      "name": "Охотник на чудовищ"
+    },
+    {
+      "id": 5,
+      "name": "Запретная техника"
+    },
+    {
+      "id": 6,
+      "name": "Перерождение"
+    },
+    {
+      "id": 7,
+      "name": "Ключ от пустого дома"
+    },
+    {
+      "id": 8,
+      "name": "Сломанная статуэтка"
+    },
+    {
+      "id": 9,
+      "name": "Карта на коже"
+    },
+    {
+      "id": 10,
+      "name": "Свидетель клятвопреступления"
+    },
+    {
+      "id": 11,
+      "name": "Просроченный долг отца"
+    },
+    {
+      "id": 12,
+      "name": "Слепой заказчик"
+    },
+    {
+      "id": 13,
+      "name": "Немой попутчик"
+    },
+    {
+      "id": 14,
+      "name": "Проклятый урожай"
+    },
+    {
+      "id": 15,
+      "name": "Бросовый жребий"
+    },
+    {
+      "id": 16,
+      "name": "Без предыстории (рандом)"
+    }
+  ],
+  "encyclopedias": [],
+  "agent_definitions": []
+}
