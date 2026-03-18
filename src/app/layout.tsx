@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
-import { SessionProvider } from "@/components/providers/SessionProvider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,17 +14,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Storyforge — Генератор правил ролевых игр",
-  description: "Универсальный генератор правил для ролевых игр с ИИ-мастером. Создавайте уникальные миры, персонажей и приключения.",
-  keywords: ["RPG", "ролевые игры", "ИИ", "генератор", "D&D", "фэнтези", "Storyforge"],
-  authors: [{ name: "Storyforge Team" }],
+  title: "RPG Rules Generator - AI Master",
+  description: "Генератор правил для ролевых текстовых игр с ИИ-мастером",
+  keywords: ["RPG", "ИИ-мастер", "ролевая игра", "генератор правил"],
+  authors: [{ name: "RPG Generator" }],
   icons: {
-    icon: "/favicon.ico",
-  },
-  openGraph: {
-    title: "Storyforge",
-    description: "Генератор правил ролевых игр с ИИ",
-    type: "website",
+    icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",
   },
 };
 
@@ -35,13 +29,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ru" suppressHydrationWarning>
+    <html lang="ru" className="dark" suppressHydrationWarning>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
+        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
-        <SessionProvider>
-          {children}
-        </SessionProvider>
+        {children}
         <Toaster />
       </body>
     </html>

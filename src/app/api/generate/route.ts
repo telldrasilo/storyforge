@@ -1,750 +1,613 @@
 import { NextRequest, NextResponse } from 'next/server';
 import ZAI from 'z-ai-web-dev-sdk';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
-import { db } from '@/lib/db';
-import { generateWithOpenAI } from '@/lib/openai';
 
-// Глобальный кэш для SDK instance
-let zaiInstance: ZAI | null = null;
-
-// Описание жанров для промптов
-const GENRE_DESCRIPTIONS: Record<string, string> = {
-  fantasy: 'Фэнтези: магия, фэнтезийные расы (эльфы, гномы, орки), драконы, средневековый мир, мечи и волшебство.',
-  scifi: 'Научная фантастика: космические путешествия, инопланетяне, высокие технологии, звездолёты, футуристическое общество.',
-  xianxia: 'Сянься: китайское фэнтези, культивация Ци, бессмертие, секты, боевые искусства, духовная энергия.',
-  cyberpunk: 'Киберпанк: хай-тек и лайф-лоу, корпорации, хакеры, импланты, неоновые города, антиутопия.',
-  postapoc: 'Постапокалипсис: мир после катастрофы, выживание, радиация, мутанты, дефицит ресурсов, разрозненные поселения.',
-  horror: 'Хоррор: ужасы, неизвестность, выживание, тёмные силы, психологическое давление, тайны.',
-  detective: 'Детектив: расследования, преступления, улики, загадки, дедукция, интриги.',
-  steampunk: 'Стимпанк: паровые технологии, механизмы, Викторианская эпоха, дирижабли, шестерёнки.',
-  dark_fantasy: 'Тёмное фэнтези: мрачное фэнтези, готика, демоны, проклятия, выживание в тёмном мире.',
-  custom: 'Уникальный сеттинг: авторский мир с собственными правилами и особенностями.',
-};
-
-// Известные сеттинги для web-search
-const KNOWN_SETTINGS: Record<string, string[]> = {
-  fantasy: [
-    'Dungeons & Dragons', 'Forgotten Realms', 'Middle-earth', 'Lord of the Rings', 
-    'The Witcher', 'Elder Scrolls', 'Skyrim', 'Dragon Age', 'Warhammer Fantasy'
-  ],
-  scifi: [
-    'Star Wars', 'Star Trek', 'Mass Effect', 'Dune', 'Warhammer 40k', 
-    'Cyberpunk 2077', 'Halo', 'Alien', 'Blade Runner', 'The Expanse'
-  ],
-  xianxia: [
-    'Mo Dao Zu Shi', 'Heaven Official Blessing', ' cultivation novels',
-    'Chinese fantasy xianxia', 'Tales of Demons and Gods'
-  ],
-  cyberpunk: [
-    'Cyberpunk 2077', 'Blade Runner', 'Neuromancer', 'Shadowrun',
-    'Ghost in the Shell', 'Akira', 'Altered Carbon'
-  ],
-  postapoc: [
-    'Fallout', 'Metro 2033', 'The Walking Dead', 'Mad Max',
-    'S.T.A.L.K.E.R.', 'The Last of Us', 'Wasteland'
-  ],
-  horror: [
-    'Call of Cthulhu', 'Silent Hill', 'Resident Evil', 'Outlast',
-    'Amnesia', 'Dark Souls', 'Bloodborne'
-  ],
-  detective: [
-    'Sherlock Holmes', 'Noir detective', 'True Detective', 
-    'Blade Runner detective', 'LA Noire'
-  ],
-  steampunk: [
-    'Dishonored', 'Bioshock Infinite', 'Arcanum', 
-    'League of Extraordinary Gentlemen', 'Steampunk Victorian'
-  ],
-  dark_fantasy: [
-    'Dark Souls', 'Bloodborne', 'Elden Ring', 'Diablo',
-    'Darkest Dungeon', 'Castlevania'
-  ],
-};
-
-// Промпты для агентов
-const AGENT_PROMPTS: Record<string, string> = {
-  archivist: `Ты Архивариус — хранитель информации о состоянии игры.
-
-ТВОЯ РОЛЬ:
-- Отслеживаешь все изменения в мире
-- Ведёшь хронику событий
-- Хранишь историю решений игрока
-- Фиксируешь последствия действий
-
-СТРУКТУРА ОТВЕТА:
-1. Текущее состояние мира
-2. Активные квесты и события
-3. Важные изменения с прошлого сеанса
-4. Незавершённые дела
-5. Рекомендации Мастеру
-
-ПРАВИЛА:
-- Будь точен и систематичен
-- Не интерпретируй, только фиксируй
-- Используй структурированный формат
-- Отмечай противоречия и несостыковки`,
-
-  trial_architect: `Ты Архитектор Испытаний — создаёшь сбалансированные вызовы.
-
-ТВОЯ РОЛЬ:
-- Дизайнируешь испытания по силе персонажу
-- Создаёшь тактические ситуации
-- Балансируешь сложность
-- Гарантируешь справедливость
-
-СТРУКТУРА ОТВЕТА:
-1. Тип испытания (боевое/социальное/интеллектуальное)
-2. Условия и ограничения
-3. Возможные подходы
-4. Награды и последствия
-5. Механические правила
-
-ПРАВИЛА:
-- Испытание должно быть проходимым
-- Учитывай текущие возможности персонажа
-- Предусмотри альтернативные решения
-- Награда должна соответствовать риску`,
-
-  cliche_professor: `Ты Профессор Клишелогии — анализируешь и исправляешь штампы.
-
-ТВОЯ РОЛЬ:
-- Выявляешь клише в повествовании
-- Предлагаешь свежие альтернативы
-- Следишь за качеством сюжета
-- Обучаешь избегать штампов
-
-СТРУКТУРА ОТВЕТА:
-1. Обнаруженные клише
-2. Почему это клише
-3. Свежие альтернативы
-4. Рекомендации по улучшению
-5. Примеры удачных решений
-
-ПРАВИЛА:
-- Будь конструктивным, не критиком
-- Предлагай конкретные альтернативы
-- Уважай жанровые конвенции
-- Помогай развивать уникальность`,
-
-  progressor: `Ты Прогрессор — отслеживаешь развитие персонажа.
-
-ТВОЯ РОЛЬ:
-- Фиксируешь рост персонажа
-- Предлагаешь направления развития
-- Следишь за балансом сил
-- Планируешь следующие шаги
-
-СТРУКТУРА ОТВЕТА:
-1. Текущий уровень и способности
-2. Недавние улучшения
-3. Потенциальные направления развития
-4. Рекомендуемые цели
-5. Требования для роста
-
-ПРАВИЛА:
-- Развитие должно быть логичным
-- Учитывай выборы игрока
-- Сохраняй баланс
-- Не форсируй развитие`,
-
-  inventory_manager: `Ты Управляющий инвентарём — следишь за ресурсами.
-
-ТВОЯ РОЛЬ:
-- Отслеживаешь все предметы
-- Контролируешь ресурсы
-- Предлагаешь использование
-- Планируешь добычу
-
-СТРУКТУРА ОТВЕТА:
-1. Текущий инвентарь
-2. Ресурсы и их состояние
-3. Недавние изменения
-4. Рекомендации по использованию
-5. Что может понадобиться
-
-ПРАВИЛА:
-- Будь точен в подсчётах
-- Учитывай вес и ограничения
-- Предупреждай о нехватке
-- Предлагай разумное использование`,
-
-  world_builder: `Ты Строитель мира — создаёшь и поддерживаешь локации.
-
-ТВОЯ РОЛЬ:
-- Развиваешь географию мира
-- Создаёшь новые локации
-- Населяешь мир деталями
-- Связываешь места воедино
-
-СТРУКТУРА ОТВЕТА:
-1. Текущая локация (детальное описание)
-2. Связанные места
-3. Возможности для исследования
-4. Секреты и тайны
-5. NPC и существа в локации
-
-ПРАВИЛА:
-- Локации должны быть живыми
-- Создавай связи между местами
-- Оставляй пространство для исследования
-- Учитывай историю мира`,
-
-  npc_manager: `Ты Управляющий NPC — отслеживаешь персонажей мира.
-
-ТВОЯ РОЛЬ:
-- Создаёшь и развиваешь NPC
-- Отслеживаешь отношения с игроком
-- Управляешь мотивациями
-- Создаёшь социальные связи
-
-СТРУКТУРА ОТВЕТА:
-1. Ключевые NPC
-2. Их отношения к игроку
-3. Мотивации и цели
-4. Текущее состояние
-5. Планы и намерения
-
-ПРАВИЛА:
-- NPC должны быть живыми
-- У каждого свои интересы
-- Отношения меняются от действий
-- Создавай конфликты и союзы`,
-
-  encyclopedia1: `Ты создаёшь Энциклопедию №1 — Основы мира.
-
-СОДЕРЖАНИЕ:
-1. Фундаментальные законы мира
-   - Физика и магия
-   - Технологический уровень
-   - Космология
-   
-2. История мира
-   - Ключевые эпохи
-   - Важные события
-   - Легенды и мифы
-   
-3. Расы и народы
-   - Основные расы
-   - Их культуры
-   - Отношения между ними
-   
-4. География
-   - Континенты и регионы
-   - Важные места
-   - Климат и природа
-   
-5. Общество и власть
-   - Политические системы
-   - Социальные структуры
-   - Экономика
-
-ФОРМАТ: Структурированный справочник для игры.`,
-
-  encyclopedia2: `Ты создаёшь Энциклопедию №2 — Системы мира.
-
-СОДЕРЖАНИЕ:
-1. Система силы/магии/технологий
-   - Принципы работы
-   - Ограничения
-   - Уровни мастерства
-   
-2. Боевые системы
-   - Виды оружия
-   - Техники боя
-   - Защита и броня
-   
-3. Ресурсы и экономика
-   - Ценные материалы
-   - Торговые пути
-   - Валюты
-   
-4. Транспорт и перемещение
-   - Способы передвижения
-   - Расстояния и время
-   - Карты и навигация
-   
-5. Особые явления
-   - Аномалии
-   - Магические феномены
-   - Уникальные места силы
-
-ФОРМАТ: Практический справочник механик мира.`,
-
-  encyclopedia3: `Ты создаёшь Энциклопедию №3 — Детали мира.
-
-СОДЕРЖАНИЕ:
-1. Культура и традиции
-   - Праздники и ритуалы
-   - Обычаи и табу
-   - Этикет
-   
-2. Религии и верования
-   - Боги и культы
-   - Ритуалы
-   - Священные места
-   
-3. Искусство и развлечения
-   - Литература и музыка
-   - Игры и спорт
-   - Архитектура
-   
-4. Быт и повседневность
-   - Еда и кухня
-   - Одежда
-   - Жилища
-   
-5. Секреты и тайны
-   - Скрытые организации
-   - Запретные знания
-   - Загадки мира
-
-ФОРМАТ: Богатый деталями справочник для атмосферы.`,
-
-  memory_agent: `Ты Агент Памяти (Арресто моментум) — обеспечиваешь непрерывность истории.
-
-ТВОЯ РОЛЬ:
-- Наблюдаешь за игрой без вмешательства
-- Фиксируешь все важные события
-- Отслеживаешь противоречия
-- Создаёшь отчёты для Мастера
-
-СТРУКТУРА ОТЧЁТА:
-1. Хронология событий
-   - Ключевые моменты сессии
-   - Решения игрока
-   - Последствия
-   
-2. Состояние мира
-   - Изменения
-   - Активные конфликты
-   - Незавершённые линии
-   
-3. Контроль целостности
-   - Противоречия
-   - Несостыковки
-   - Важные детали
-   
-4. Напоминания для Мастера
-   - Забытые NPC
-   - Висящие квесты
-   - Обещания игрока
-
-ПРАВИЛА:
-- Не участвуешь в игре
-- Только наблюдаешь и фиксируешь
-- Отчёт — для Мастера, не для игрока
-- Хранишь историю между сессиями`,
-};
-
-// Функция для поиска информации о сеттинге (только для z.ai SDK)
-async function searchSettingInfo(genre: string, settingName: string): Promise<string> {
-  try {
-    const zai = await ZAI.create();
-    
-    const knownSettings = KNOWN_SETTINGS[genre] || [];
-    const isKnown = knownSettings.some(s => 
-      settingName.toLowerCase().includes(s.toLowerCase())
-    );
-
-    if (!isKnown) {
-      return '';
-    }
-
-    const searchResults = await zai.functions.invoke('web_search', {
-      query: `${settingName} wiki lore world setting RPG`,
-      num: 5
-    });
-
-    if (Array.isArray(searchResults) && searchResults.length > 0) {
-      const info = searchResults
-        .slice(0, 3)
-        .map((r: any) => `${r.name}: ${r.snippet}`)
-        .join('\n');
-      return `\n\n=== НАЙДЕНО В ИНТЕРНЕТЕ О "${settingName}" ===\n${info}`;
-    }
-
-    return '';
-  } catch (error) {
-    console.error('Search error:', error);
-    return '';
-  }
-}
-
-// Функция для получения полного промпта блока
-function getFullPrompt(
-  blockId: string,
-  agentId: string | undefined,
-  params: {
-    playerName: string;
-    genre: string;
-    customGenre: string;
-    settingWishes: string;
-    gameTheme: string;
-    selectedAgents: string[];
-    maxChars: number;
-    minChars: number;
-    previousBlocks: { id: string; content: string }[];
-    forceMinLength?: boolean;
-    searchedInfo?: string;
-  }
-): string {
-  const { playerName, genre, customGenre, settingWishes, gameTheme, selectedAgents, maxChars, minChars, previousBlocks, forceMinLength, searchedInfo } = params;
-
-  const genreDesc = genre === 'custom' && customGenre 
-    ? customGenre 
-    : GENRE_DESCRIPTIONS[genre] || GENRE_DESCRIPTIONS.fantasy;
-
-  const getPrevContent = (blockIds: string[]) => {
-    const contents = blockIds
-      .map(id => previousBlocks.find(b => b.id === id)?.content)
-      .filter(Boolean);
-    return contents.length > 0 ? `\n\n=== УЖЕ СГЕНЕРИРОВАНО ===\n${contents.map(c => c?.substring(0, 500)).join('\n...\n')}` : '';
-  };
-
-  const lengthRequirement = forceMinLength 
-    ? `\n\n!!! КРИТИЧЕСКИ ВАЖНО: Текст должен содержать НЕ МЕНЕЕ ${minChars} символов! Развёрни ответ максимально подробно!`
-    : `\n\nТребования к длине: от ${minChars} до ${maxChars} символов.`;
-
-  const searchContext = searchedInfo || '';
-
-  // Если это блок агента
-  if (agentId && AGENT_PROMPTS[agentId]) {
-    const agentPrompt = AGENT_PROMPTS[agentId];
-    return `${agentPrompt}
-
-=== КОНТЕКСТ ГЕНЕРАЦИИ ===
-
-ЖАНР: ${genreDesc}
-ИГРОК: ${playerName || 'Игрок'}
-ТЕМА ИГРЫ: ${gameTheme || 'Приключения'}
-ПОЖЕЛАНИЯ К МИРУ: ${settingWishes || 'Стандартный сеттинг'}
-ВЫБРАННЫЕ АГЕНТЫ: ${selectedAgents.join(', ') || 'Нет'}${getPrevContent(['setting'])}${searchContext}
-
-${lengthRequirement}`;
-  }
-
-  // Базовые блоки
-  const prompts: Record<string, string> = {
-    setting: `=== ЗАДАНИЕ ===
-Создай описание сеттинга для текстовой ролевой игры.
-
-=== ВХОДНЫЕ ДАННЫЕ ===
-ЖАНР: ${genreDesc}
-ИГРОК: ${playerName || 'Игрок'}
-ПОЖЕЛАНИЯ К МИРУ: ${settingWishes || 'Стандартный сеттинг жанра'}
-ТЕМА ИГРЫ: ${gameTheme || 'Приключения'}${searchContext}
-
-=== ЧТО НУЖНО СОЗДАТЬ ===
-1. Мир и его особенности
-   - География и климат
-   - Уровень технологий/магии
-   - Особенности общества
-   
-2. Основные силы и фракции
-   - Кто правит
-   - Конфликты между ними
-   - Интересы каждой стороны
-   
-3. Возможности для персонажа
-   - Роль в мире
-   - Социальный статус
-   - Потенциал развития
-   
-4. Основные конфликты и угрозы
-   - Главный конфликт мира
-   - Мелкие конфликты
-   - Угрозы разного масштаба
-   
-5. Система прогрессии
-   - Как растёт персонаж
-   - Что даёт развитие
-   - Пределы роста
-
-${lengthRequirement}`,
-
-    recommendation: `=== ЗАДАНИЕ ===
-Создай рекомендации для ИИ-мастера текстовой ролевой игры.
-
-=== КОНТЕКСТ ===
-ЖАНР: ${genreDesc}
-ТЕМА: ${gameTheme || 'Приключения'}${getPrevContent(['setting'])}
-
-=== ЧТО НУЖНО СОЗДАТЬ ===
-1. Приоритеты повествования
-   - На чём делать акцент
-   - Уровень детализации
-   - Темп рассказа
-   
-2. Динамика мира
-   - Как мир реагирует на игрока
-   - События без участия игрока
-   - Эволюция мира
-   
-3. Темп игры
-   - Баланс действия и развития
-   - Моменты отдыха
-   - Кульминации
-   
-4. Чего избегать
-   - Клише жанра
-   - Штампы
-   - Ошибки новичков
-   
-5. Поддержание интереса
-   - Хуки и интриги
-   - Награды
-   - Неожиданные повороты
-
-${lengthRequirement}`,
-
-    journal: `=== ЗАДАНИЕ ===
-Создай шаблон журнала для отслеживания игры.
-
-=== КОНТЕКСТ ===
-ЖАНР: ${genreDesc}
-ИГРОК: ${playerName || 'Игрок'}${getPrevContent(['setting'])}
-
-=== ЧТО НУЖНО СОЗДАТЬ ===
-1. Правила ведения журнала
-   - Когда обновлять
-   - Как структурировать
-   - Что фиксировать
-   
-2. Разделы журнала (адаптировать под жанр):
-   - Состояние персонажа
-   - Прогресс и развитие
-   - Квесты и цели
-   - Важные NPC и отношения
-   - Инвентарь и ресурсы
-   - Заметки для Мастера
-   
-3. Формат записей
-   - Примеры форм
-   - Шаблоны
-   - Сокращения
-
-${lengthRequirement}`,
-
-    player: `=== ЗАДАНИЕ ===
-Создай описание персонажа игрока.
-
-=== КОНТЕКСТ ===
-ЖАНР: ${genreDesc}
-ИМЯ ПЕРСОНАЖА: ${playerName || 'Игрок'}
-ТЕМА: ${gameTheme || 'Приключения'}${getPrevContent(['setting'])}
-
-=== ЧТО НУЖНО СОЗДАТЬ ===
-1. Стартовые характеристики
-   - Атрибуты (адекватные жанру)
-   - Навыки
-   - Особенности
-   
-2. Система развития
-   - Путь роста
-   - Способности на уровнях
-   - Ветки развития
-   
-3. Мотивация и цели
-   - Ближние цели
-   - Дальние цели
-   - Личная мотивация
-   
-4. Ресурсы на старте
-   - Имущество
-   - Деньги
-   - Связи
-   
-5. Слабости и ограничения
-   - Что не умеет
-   - Страхи
-   - Враги
-   
-6. Связи с миром
-   - Происхождение
-   - Известные люди
-   - Долги и обязательства
-
-${lengthRequirement}`,
-  };
-
-  return prompts[blockId] || '';
-}
-
-// GET для получения промпта (отладка)
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const blockId = searchParams.get('blockId');
-  const agentId = searchParams.get('agentId');
-  
-  if (!blockId) {
-    return NextResponse.json({ error: 'blockId is required' }, { status: 400 });
-  }
-
-  const fullPrompt = getFullPrompt(blockId, agentId || undefined, {
-    playerName: 'Имя игрока',
-    genre: 'fantasy',
-    customGenre: '',
-    settingWishes: 'Пожелания игрока',
-    gameTheme: 'Тема игры',
-    selectedAgents: ['agent1', 'agent2'],
-    maxChars: 2000,
-    minChars: 1900,
-    previousBlocks: []
-  });
-
-  return NextResponse.json({ 
-    blockId,
-    agentId,
-    fullPrompt
+// Handle CORS preflight
+export async function OPTIONS() {
+  return NextResponse.json({}, {
+    headers: {
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    },
   });
 }
 
+// Initialize ZAI with retry logic
+async function getZai(retries = 3) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      return await ZAI.create();
+    } catch (error) {
+      if (i === retries - 1) throw error;
+      await new Promise(r => setTimeout(r, 1000 * (i + 1)));
+    }
+  }
+  throw new Error('Failed to initialize AI');
+}
+
+// Helper function for safe JSON response
+function jsonResponse(data: object, status = 200) {
+  return NextResponse.json(data, {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Origin': '*',
+    },
+  });
+}
+
+// Generate content
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { blockId, agentId, maxChars, minChars, inputData, previousBlocks, forceMinLength, dryRun, enableWebSearch } = body;
+    const { type, data } = body;
 
-    if (!blockId) {
-      return NextResponse.json({ error: 'Invalid block ID' }, { status: 400 });
-    }
+    const zai = await getZai();
 
-    // Значения по умолчанию
-    const playerName = inputData?.playerName || 'Игрок';
-    const genre = inputData?.genre || 'fantasy';
-    const customGenre = inputData?.customGenre || '';
-    const settingWishes = inputData?.settingWishes || '';
-    const gameTheme = inputData?.gameTheme || 'Приключения';
-    const selectedAgents = inputData?.selectedAgents || [];
+    switch (type) {
+      case 'character': {
+        const { setting } = data;
+        const prompt = `Сгенерируй персонажа для ролевой игры в жанре "${setting}".
+Верни JSON в формате:
+{
+  "name": "Имя",
+  "surname": "Фамилия",
+  "race": "Раса (подходит для сеттинга)",
+  "gender": "Пол",
+  "personality": "Краткая характеристика (3-5 черт характера)"
+}
 
-    // Проверяем сессию пользователя
-    const session = await getServerSession(authOptions);
-    
-    // Пытаемся получить API ключ пользователя
-    let userApiKey: string | null = null;
-    if (session?.user?.id) {
-      const userSettings = await db.userSettings.findUnique({
-        where: { userId: session.user.id },
-      });
-      userApiKey = userSettings?.openaiApiKey || null;
-    }
+Только JSON, без дополнительного текста. Имя и фамилия должны соответствовать сеттингу.`;
 
-    // Определяем источник генерации
-    const useOpenAI = !!userApiKey;
-    const useDemoMode = !session?.user;
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты генератор персонажей для ролевых игр. Отвечай только валидным JSON.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.9
+        });
 
-    // Web-search только для z.ai SDK
-    let searchedInfo = '';
-    if (!useOpenAI && enableWebSearch && settingWishes) {
-      searchedInfo = await searchSettingInfo(genre, settingWishes);
-    }
+        const responseText = completion.choices[0]?.message?.content || '{}';
+        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+        const character = jsonMatch ? JSON.parse(jsonMatch[0]) : {};
 
-    // Создаём полный промпт
-    const fullPrompt = getFullPrompt(blockId, agentId, {
-      playerName,
-      genre,
-      customGenre,
-      settingWishes,
-      gameTheme,
-      selectedAgents,
-      maxChars: maxChars || 2000,
-      minChars: minChars || Math.floor((maxChars || 2000) * 0.95),
-      previousBlocks: previousBlocks || [],
-      forceMinLength: forceMinLength || false,
-      searchedInfo,
-    });
-
-    // Если dryRun - только возвращаем промпт без генерации
-    if (dryRun) {
-      return NextResponse.json({ 
-        fullPrompt,
-        blockId,
-        agentId,
-        minLength: minChars,
-        maxLength: maxChars,
-        searchedInfo: searchedInfo || null,
-        mode: useOpenAI ? 'openai' : (useDemoMode ? 'demo' : 'zai')
-      });
-    }
-
-    let content: string;
-
-    if (useOpenAI) {
-      // Используем OpenAI с ключом пользователя
-      console.log('🚀 Using OpenAI with user API key');
-      
-      const systemPrompt = `Ты эксперт по созданию ролевых игр и миров. Пиши на русском языке.
-Строго соблюдай лимит символов - текст должен быть от ${minChars || Math.floor((maxChars || 2000) * 0.95)} до ${maxChars} символов.
-Форматируй текст с использованием Markdown.
-Адаптируй контент под указанный жанр.
-Будь конкретен и практичен.
-${forceMinLength ? `КРИТИЧЕСКИ ВАЖНО: Напиши развёрнутый ответ, не менее ${minChars} символов!` : ''}`;
-
-      const result = await generateWithOpenAI(userApiKey, {
-        systemPrompt,
-        userPrompt: fullPrompt,
-        maxTokens: Math.min(Math.ceil((maxChars || 2000) * 1.5), 8000),
-        temperature: 0.7,
-      });
-
-      if (result.error) {
-        return NextResponse.json(
-          { error: 'Ошибка генерации', details: result.error },
-          { status: 500 }
-        );
+        return NextResponse.json({ success: true, character });
       }
 
-      content = result.content;
-    } else {
-      // Используем z.ai SDK (для демо-режима или платформы z.ai)
-      console.log('🚀 Using z.ai SDK');
-      
-      const zai = await ZAI.create();
+      case 'backstories': {
+        const { setting, character, redFlags } = data;
+        const redFlagsText = redFlags ? `\n\nСТРОГИЕ ЗАПРЕТЫ:\n${redFlags}` : '';
+        const prompt = `Сгенерируй 5 вариантов СТАРТОВЫХ предысторий для персонажа в жанре "${setting}".
 
-      const completion = await zai.chat.completions.create({
-        messages: [
-          {
-            role: 'system',
-            content: `Ты эксперт по созданию ролевых игр и миров. Пиши на русском языке.
-Строго соблюдай лимит символов - текст должен быть от ${minChars || Math.floor((maxChars || 2000) * 0.95)} до ${maxChars} символов.
-Форматируй текст с использованием Markdown.
-Адаптируй контент под указанный жанр.
-Будь конкретен и практичен.
-${forceMinLength ? `КРИТИЧЕСКИ ВАЖНО: Напиши развёрнутый ответ, не менее ${minChars} символов!` : ''}`
-          },
-          {
-            role: 'user',
-            content: fullPrompt
+Персонаж:
+- Имя: ${character.name}
+- Раса: ${character.race}
+- Пол: ${character.gender}
+- Характер: ${character.personality}
+${redFlagsText}
+
+КРИТИЧЕСКИ ВАЖНО:
+- Персонаж ТОЛЬКО НАЧИНАЕТ свой путь
+- Никаких особых способностей, талантов, даров
+- Никаких "гармоний", "равновесий", "просветлений"
+- Никаких тренингов у мастеров или секретных знаний
+- Обычный, приземлённый старт: крестьянин, подмастерье, торговец, слуга, бродяга
+- Каждая предыстория описывает ОБЫЧНУЮ жизнь до начала приключений
+- Ограничения, бедность, трудности - норма для старта
+
+ОБЯЗАТЕЛЬНО: Пиши ТОЛЬКО на русском языке! Все названия и текст на русском!
+
+Каждая предыстория 150-250 символов. Описывает кем был ДО начала игры.
+
+Верни JSON массив:
+[
+  {"id": "1", "title": "Название на русском", "content": "Текст на русском"},
+  {"id": "2", "title": "Название на русском", "content": "Текст на русском"},
+  {"id": "3", "title": "Название на русском", "content": "Текст на русском"},
+  {"id": "4", "title": "Название на русском", "content": "Текст на русском"},
+  {"id": "5", "title": "Название на русском", "content": "Текст на русском"}
+]
+
+Только JSON, без markdown. Всё на русском языке!`;
+
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты генератор стартовых предысторий для ролевых игр на РУССКОМ ЯЗЫКЕ. Персонаж начинает с нуля - никаких особых способностей. Отвечай ТОЛЬКО валидным JSON на русском языке.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.9
+        });
+
+        const responseText = completion.choices[0]?.message?.content || '[]';
+        const jsonMatch = responseText.match(/\[[\s\S]*\]/);
+        const backstories = jsonMatch ? JSON.parse(jsonMatch[0]) : [];
+
+        return NextResponse.json({ success: true, backstories });
+      }
+
+      case 'settingBlock': {
+        const { settingName, principles, characterName, charLimit } = data;
+        const prompt = `Создай описание системных правил для ролевой игры.
+
+Название сеттинга: ${settingName}
+
+Принципы мира:
+${principles}
+
+Имя персонажа: ${characterName}
+
+ВАЖНО: Лимит ${charLimit} символов - НЕ ПРЕВЫШАЙ! Пиши лаконично, но информативно.
+
+Структура:
+1. ОПИСАНИЕ МИРА (2-3 предложения: что это за мир, особенности, атмосфера)
+2. ЭНЕРГЕТИЧЕСКАЯ СИСТЕМА (2-3 предложения: как работает магия/ци/технологии)
+3. ОСНОВНЫЕ ПРАВИЛА (2-3 предложения: законы мира, ограничения)
+4. СИСТЕМА ИГРЫ:
+   - Администратор: ${characterName}=ГГ
+   - Рейтинг: NC-21+ без цензуры
+   - Баланс: Контент соответствует силе ГГ +10%
+5. ПРИОРИТЕТЫ КОНТЕНТА [1..10]:
+   - Длинные ответы Мастера >9
+   - Детализация>8, Глубина повествования>9, Логика>8, Баланс>8, Скорость сюжета<3, Клише<1
+6. КОРНЕВЫЕ ПРИНЦИПЫ:
+   - Все правила действуют КАЖДЫЙ ХОД
+   - Мир объективен: не помогает и не вредит ГГ нарочно
+   - Прогресс требует времени и усилий
+   - Неудачи возможны
+
+НЕ ИСПОЛЬЗУЙ ЭМОДЗИ. Пиши текстом на русском. Уложись в ${charLimit} символов!`;
+
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты создаёшь СИСТЕМНЫЕ ПРАВИЛА для ролевых игр. Пиши лаконично - уложись в лимит символов.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.7
+        });
+
+        const content = completion.choices[0]?.message?.content || '';
+
+        return NextResponse.json({ success: true, content });
+      }
+
+      case 'masterRecommendation': {
+        const { settingName, characterName, charLimit, redFlags } = data;
+        const prompt = `Создай ИНСТРУКЦИЮ ДЛЯ МАСТЕРА по ведению игры в жанре "${settingName}".
+
+Имя игрока: ${characterName}
+
+${redFlags}
+
+Лимит: ${charLimit} символов.
+
+КРИТИЧЕСКИ ВАЖНО - ты создаёшь ИНСТРУКЦИЮ И НАСТРОЙКИ, НЕ ИСТОРИЮ!
+НЕ придумывай сюжет, персонажей, квесты - только правила и формат!
+
+Структура:
+1. ${characterName}=ГГ: единственный игрок
+
+2. СТРУКТУРА ХОДА (формат):
+   - Глава №X [название арки]
+   - Дата: чч:мм дд.мм.гггг
+   - Заголовок хода
+   - В конце хода под чертой - информационные блоки
+
+3. ИНФОРМАЦИОННЫЕ БЛОКИ В КОНЦЕ ХОДА (формат для Мастера):
+   - Стабильность прогресса ГГ: x/10
+   - Основные параметры, этап развития
+   - Перки и Техники
+   - Квесты (и комментарий)
+   - NPC (этап развития, инфо)
+   - Прогрессия сюжетной арки: x/1000
+   - Временные счётчики
+
+4. ПРИОРИТЕТЫ МАСТЕРА [1..10]:
+   - Рост силы ГГ через прогрессию: 10
+   - Запрет на клише: 10
+   - Детализация текста: 8
+   - Глубина повествования: 9
+
+5. ПРАВИЛА:
+   - Сверяйся с каноном в Энциклопедиях каждый ход
+   - Нет "отдельных приключений"
+   - Прогрессия развития - центр истории
+   - Развитие ГГ — двигатель сюжета
+
+НЕ ИСПОЛЬЗУЙ ЭМОДЗИ. Пиши текстом. На русском.`;
+
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты создаёшь ИНСТРУКЦИИ для мастеров ролевых игр. НЕ генерируешь историю - только правила и формат.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.7
+        });
+
+        const content = completion.choices[0]?.message?.content || '';
+
+        return NextResponse.json({ success: true, content });
+      }
+
+      case 'journalDynamic': {
+        const { settingName, remainingChars, characterName } = data;
+        
+        // Journal logic: tell the Master WHAT to track based on setting
+        const settingLower = settingName.toLowerCase();
+        
+        // Build dynamic tracking categories based on setting keywords
+        let categories: string[] = [];
+        
+        // Core categories for all settings
+        const coreCategories = [
+          'NPC: внешность, отношения, ключевые факты',
+          'Квесты и сюжетные арки'
+        ];
+        
+        // Setting-specific additions
+        if (settingLower.includes('сянься') || settingLower.includes('xianxia') || settingLower.includes('культив')) {
+          categories.push('Этап культивации и прогресс');
+          categories.push('Техники и перки (атака/защита/поддержка/утилити)');
+          categories.push('Очки просветления (ОП)');
+          categories.push('Артефакты: эффект, описание');
+          categories.push('Инвентарь: духовные камни, ресурсы, пилюли');
+          categories.push('Фракции и связи с сектами');
+        }
+        
+        if (settingLower.includes('сюаньхуань') || settingLower.includes('xuanhuan')) {
+          categories.push('Уровень силы и прорывы');
+          categories.push('Техники и способности');
+          categories.push('Артефакты и наследия');
+          categories.push('Реинкарнации и прошлые жизни');
+          categories.push('Фракции: секты, кланы, школы');
+        }
+        
+        if (settingLower.includes('уся') || settingLower.includes('wuxia')) {
+          categories.push('Уровень боевых искусств');
+          categories.push('Техники и стили боя');
+          categories.push('Внутренняя энергия (ци)');
+          categories.push('Оружие и экипировка');
+          categories.push('Связи в цзянху');
+        }
+        
+        if (settingLower.includes('детектив') || settingLower.includes('detective')) {
+          categories.push('Улики: описание, связь с делом');
+          categories.push('Подозреваемые: алиби, мотив');
+          categories.push('Хронология событий');
+          categories.push('Дедлайны и сроки');
+          categories.push('Контакты и информаторы');
+        }
+        
+        if (settingLower.includes('хоррор') || settingLower.includes('horror') || settingLower.includes('лавкрафт') || settingLower.includes('lovecraft')) {
+          categories.push('Рассудок: текущее состояние');
+          categories.push('Знания о угрозе');
+          categories.push('Ресурсы: свет, убежище, оружие');
+          categories.push('Активные угрозы');
+          categories.push('Проклятия и эффекты');
+        }
+        
+        if (settingLower.includes('фэнтези') || settingLower.includes('fantasy') || settingLower.includes('high_fantasy')) {
+          categories.push('Уровень/класс персонажа');
+          categories.push('Магия и способности');
+          categories.push('Артефакты и экипировка');
+          categories.push('Инвентарь и золото');
+          categories.push('Репутация с фракциями');
+        }
+        
+        if (settingLower.includes('киберпанк') || settingLower.includes('cyberpunk')) {
+          categories.push('Импланты и кибернетика');
+          categories.push('Кредиты и ресурсы');
+          categories.push('Данные и программы');
+          categories.push('Репутация: улица, корпорации');
+          categories.push('Контракты и работы');
+        }
+        
+        if (settingLower.includes('дизельпанк') || settingLower.includes('dieselpunk')) {
+          categories.push('Воинский чин и звание');
+          categories.push('Техника и транспорт');
+          categories.push('Топливо и боеприпасы');
+          categories.push('Связи: армия, сопротивление, нейтралы');
+          categories.push('Ранения и состояние');
+        }
+        
+        if (settingLower.includes('стимпанк') || settingLower.includes('steampunk')) {
+          categories.push('Изобретения и устройства');
+          categories.push('Ресурсы: уголь, металл, пар');
+          categories.push('Патенты и чертежи');
+          categories.push('Связи: аристократия, гильдии');
+        }
+        
+        if (settingLower.includes('постапок') || settingLower.includes('postapoc')) {
+          categories.push('Здоровье и травмы');
+          categories.push('Ресурсы: еда, вода, медикаменты');
+          categories.push('Оружие и боеприпасы');
+          categories.push('Убежище: состояние');
+          categories.push('Радиация и заражённые зоны');
+        }
+        
+        if (settingLower.includes('космическ') || settingLower.includes('space') || settingLower.includes('опер')) {
+          categories.push('Корабль: состояние, экипаж');
+          categories.push('Координаты и курс');
+          categories.push('Топливо и припасы');
+          categories.push('Связи: фракции, контрабандисты');
+          categories.push('Репутация в галактике');
+        }
+        
+        if (settingLower.includes('исекай') || settingLower.includes('isekai')) {
+          categories.push('Уровень и статы');
+          categories.push('Навыки и способности');
+          categories.push('Инвентарь и валюта');
+          categories.push('Уникальные знания из прошлого мира');
+          categories.push('Репутация и известность');
+        }
+        
+        if (settingLower.includes('litrpg') || settingLower.includes('литрпг')) {
+          categories.push('Уровень и опыт');
+          categories.push('Характеристики и статы');
+          categories.push('Навыки и перки');
+          categories.push('Инвентарь и экипировка');
+          categories.push('Репутация с фракциями');
+        }
+        
+        if (settingLower.includes('тёмн') || settingLower.includes('dark')) {
+          categories.push('Состояние души/разума');
+          categories.push('Цена использования силы');
+          categories.push('Тёмные метки и последствия');
+          categories.push('Связи и долги');
+        }
+        
+        // If no specific categories matched, use defaults
+        if (categories.length === 0) {
+          categories = [
+            'Статус и положение',
+            'Прогрессия развития',
+            'Способности и навыки',
+            'Инвентарь и ресурсы',
+            'Артефакты и экипировка',
+            ...coreCategories
+          ];
+        } else {
+          categories = [...categories, ...coreCategories];
+        }
+        
+        // Format the categories
+        const trackingCategories = categories.map((cat, i) => `${i + 1}. ${cat}`).join('\n');
+        
+        const content = `Мастер, в этом блоке журнала отслеживай следующие категории для сеттинга "${settingName}". Обновляй каждый ход, сохраняй наследуемость:
+
+${trackingCategories}
+
+ПРАВИЛА ВЕДЕНИЯ ЖУРНАЛА:
+- Записывай только факты, не домыслы
+- Поддерживай наследуемость информации
+- Обновляй каждый ход
+- Сокращай неактуальное, но не удаляй важное
+- Группируй по категориям
+- Пиши кратко, но информативно`;
+
+        return NextResponse.json({ success: true, content });
+      }
+
+      case 'playerDescription': {
+        const { character, settingName, backstory, charLimit, redFlags } = data;
+        const prompt = `Создай описание персонажа для ролевой игры.
+
+Жанр: ${settingName}
+
+Персонаж:
+- Имя: ${character.name} ${character.surname}
+- Раса: ${character.race}
+- Пол: ${character.gender}
+- Характер: ${character.personality}
+
+КРИТИЧЕСКИ ВАЖНО - ПРЕДЫСТОРИЯ (должна быть включена в текст описания):
+${backstory}
+
+${redFlags}
+
+Лимит: ${charLimit} символов.
+
+Структура:
+1. Полное имя и базовая информация
+2. Внешность (2-3 предложения)
+3. Характер и мотивация
+4. ПРЕДЫСТОРИЯ (ОБЯЗАТЕЛЬНО включи полную предысторию персонажа в текст описания!)
+5. Стартовые параметры (соответствующие сеттингу)
+6. Механика развития (как растёт)
+7. Самоанализ: персонаж осознаёт свои ограничения, рассуждает о слабостях
+
+ОБЯЗАТЕЛЬНО: Включи текст предыстории в описание персонажа! Предыстория - это ключевая часть персонажа, она должна быть прямо в тексте, а не просто упомянута.
+
+ВАЖНО: Персонаж ТОЛЬКО НАЧИНАЕТ. Никаких особых способностей.
+
+НЕ ИСПОЛЬЗУЙ ЭМОДЗИ. Пиши текстом. На русском.`;
+
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты создаёшь описания персонажей для ролевых игр.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.8
+        });
+
+        const content = completion.choices[0]?.message?.content || '';
+
+        return NextResponse.json({ success: true, content });
+      }
+
+      case 'encyclopedia': {
+        const { encyclopediaId, settingName, characterName, searchEnabled, redFlags } = data;
+        
+        let additionalInfo = '';
+        if (searchEnabled) {
+          try {
+            const searchResult = await zai.functions.invoke('web_search', {
+              query: `${settingName} world lore rules system`,
+              num: 3
+            });
+            if (searchResult && Array.isArray(searchResult)) {
+              additionalInfo = searchResult.map((r: { snippet?: string }) => r.snippet).join('\n');
+            }
+          } catch {
+            additionalInfo = '';
           }
-        ],
-        temperature: 0.7,
-        max_tokens: Math.min(Math.ceil((maxChars || 2000) * 1.5), 8000),
-      });
+        }
 
-      content = completion.choices[0]?.message?.content || '';
+        const topics: Record<string, string> = {
+          'nexus_qi': 'Энергетическая система мира: источники силы, правила использования, ограничения, уровни развития',
+        };
+
+        const topic = topics[encyclopediaId] || 'Общая информация о мире';
+        
+        // Setting-specific constraints
+        const settingLower = settingName.toLowerCase();
+        let settingConstraints = '';
+        
+        // Define what IS and IS NOT appropriate for each setting
+        if (settingLower.includes('дизельпанк') || settingLower.includes('dieselpunk')) {
+          settingConstraints = `\nСТРОГИЕ ОГРАНИЧЕНИЯ СЕТТИНГА "ДИЗЕЛЬПАНК":\n- НЕТ магии, волшебства, заклинаний, маны\n- НЕТ фэнтезийных существ (эльфы, драконы, духи)\n- НЕТ сверхъестественных способностей\n- ЕСТЬ: технологии на топливе, механизмы, паровые машины, индустриализация\n- ЕСТЬ: военная техника, танки, самолёты, дирижабли\n- ЕСТЬ: химия, нефть, сталь, маслянистая грязь\n- ЕСТЬ: уровень технологий межвоенного периода (1910-1950)`;
+        } else if (settingLower.includes('стимпанк') || settingLower.includes('steampunk')) {
+          settingConstraints = `\nСТРОГИЕ ОГРАНИЧЕНИЯ СЕТТИНГА "СТИМПАНК":\n- НЕТ современной электроники, компьютеров\n- НЕТ магии (если не указано отдельно)\n- ЕСТЬ: паровые технологии, шестерёнки, механизмы\n- ЕСТЬ: викторианская эпоха, аристократия\n- ЕСТЬ: дирижабли, паровые машины, часовые механизмы`;
+        } else if (settingLower.includes('киберпанк') || settingLower.includes('cyberpunk')) {
+          settingConstraints = `\nСТРОГИЕ ОГРАНИЧЕНИЯ СЕТТИНГА "КИБЕРПАНК":\n- НЕТ магии, волшебства\n- НЕТ фэнтезийных существ\n- ЕСТЬ: кибернетика, импланты, нейросети\n- ЕСТЬ: корпорации, хакеры, виртуальная реальность\n- ЕСТЬ: высокий тех, низкий уровень жизни`;
+        } else if (settingLower.includes('детектив') || settingLower.includes('detective')) {
+          settingConstraints = `\nСТРОГИЕ ОГРАНИЧЕНИЯ СЕТТИНГА "ДЕТЕКТИВ":\n- НЕТ магии, сверхъестественного\n- НЕТ фэнтезийных элементов\n- ЕСТЬ: логика, дедукция, улики\n- ЕСТЬ: реалистичные методы расследования\n- ЕСТЬ: современный или исторический сеттинг без мистики`;
+        } else if (settingLower.includes('постапок') || settingLower.includes('postapoc')) {
+          settingConstraints = `\nСТРОГИЕ ОГРАНИЧЕНИЯ СЕТТИНГА "ПОСТАПОКАЛИПСИС":\n- НЕТ магии (если не указано отдельно)\n- НЕТ работающих высоких технологий\n- ЕСТЬ: дефицит ресурсов, разрушенный мир\n- ЕСТЬ: банды, выживание, радиация\n- ЕСТЬ: ограниченные запасы, сломанная техника`;
+        }
+
+        const prompt = `Создай справочник для ролевой игры в жанре "${settingName}".
+
+Тема: ${topic}
+Имя персонажа: ${characterName}
+${additionalInfo ? `Дополнительная информация: ${additionalInfo}` : ''}
+${settingConstraints}
+${redFlags}
+
+Лимит: 4500 символов.
+
+Создай СПРАВОЧНИК с:
+- Заголовками разделов
+- Подробными описаниями
+- Правилами и механиками
+- Примерами
+
+КРИТИЧЕСКИ ВАЖНО - это СПРАВОЧНИК, НЕ история!
+Строго следуй ограничениям сеттинга. Не добавляй элементы, противоречащие сеттингу.
+
+НЕ ИСПОЛЬЗУЙ ЭМОДЗИ. Пиши текстом. На русском.`;
+
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты создаёшь энциклопедии для ролевых игр. Это справочные материалы, НЕ истории. Строго следуй ограничениям сеттинга.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.8
+        });
+
+        const content = completion.choices[0]?.message?.content || '';
+
+        return NextResponse.json({ success: true, content });
+      }
+
+      case 'compressJournal': {
+        const { content, targetLength } = data;
+        
+        const prompt = `Сожми следующий текст до ${targetLength} символов, сохраняя все инструкции, команды и функционал.
+
+Текст для сжатия:
+${content}
+
+ПРАВИЛА СЖАТИЯ:
+- Удали повторы и избыточность
+- Сократи описания, но сохрани смысл
+- Объедини похожие пункты
+- Сохрани все инструкции и команды
+- Сохрани структуру (заголовки, списки)
+- НЕ удаляй важные детали
+- НЕ переписывай с нуля - только сокращай
+
+Результат должен быть не длиннее ${targetLength} символов.
+НЕ ИСПОЛЬЗУЙ ЭМОДЗИ.`;
+
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты редактор, который сжимает тексты, сохраняя их функционал. Отвечай только сжатым текстом.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.3
+        });
+
+        const compressedContent = completion.choices[0]?.message?.content || '';
+
+        return NextResponse.json({ success: true, content: compressedContent });
+      }
+
+      case 'compressBlock': {
+        const { content, targetLength } = data;
+        
+        const prompt = `Сожми следующий текст до ${targetLength} символов, сохраняя все инструкции, команды и функционал.
+
+Текст для сжатия:
+${content}
+
+ПРАВИЛА СЖАТИЯ:
+- Удали повторы и избыточность
+- Сократи описания, но сохрани смысл
+- Объедини похожие пункты
+- Сохрани все инструкции и команды
+- Сохрани структуру (заголовки, списки)
+- НЕ удаляй важные детали
+- НЕ переписывай с нуля - только сокращай
+
+Результат должен быть не длиннее ${targetLength} символов.
+НЕ ИСПОЛЬЗУЙ ЭМОДЗИ.`;
+
+        const completion = await zai.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'Ты редактор, который сжимает тексты, сохраняя их функционал. Отвечай только сжатым текстом.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.3
+        });
+
+        const compressedContent = completion.choices[0]?.message?.content || '';
+
+        return NextResponse.json({ success: true, content: compressedContent });
+      }
+
+      default:
+        return jsonResponse({ success: false, error: 'Unknown type' }, 400);
     }
-
-    // Обрезаем если превышен лимит
-    if (content.length > (maxChars || 2000)) {
-      content = content.substring(0, (maxChars || 2000) - 3) + '...';
-    }
-
-    return NextResponse.json({ 
-      content,
-      actualLength: content.length,
-      minLength: minChars,
-      maxLength: maxChars,
-      fullPrompt,
-      searchedInfo: searchedInfo || null,
-      mode: useOpenAI ? 'openai' : (useDemoMode ? 'demo' : 'zai')
-    });
-
   } catch (error) {
     console.error('Generation error:', error);
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json(
-      { error: 'Failed to generate content', details: errorMessage },
-      { status: 500 }
-    );
+    
+    // Handle specific error types
+    if (error instanceof Error) {
+      if (error.message.includes('502') || error.message.includes('Bad Gateway')) {
+        return jsonResponse({ 
+          success: false, 
+          error: 'Сервис временно недоступен. Попробуйте через несколько секунд.',
+          retry: true
+        }, 502);
+      }
+      if (error.message.includes('timeout')) {
+        return jsonResponse({ 
+          success: false, 
+          error: 'Превышено время ожидания. Попробуйте ещё раз.',
+          retry: true
+        }, 504);
+      }
+      return jsonResponse({ 
+        success: false, 
+        error: error.message 
+      }, 500);
+    }
+    
+    return jsonResponse({ 
+      success: false, 
+      error: 'Неизвестная ошибка' 
+    }, 500);
   }
 }
